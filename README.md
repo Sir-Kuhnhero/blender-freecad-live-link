@@ -1,7 +1,15 @@
 # Blender-FreeCAD Live Link
 Live link to send a model from FreeCAD to Blender in a single-click.
 
-Final source code of my article [Build your own Live Links for Blender (and more)](https://salaivv.com/2023/06/20/live-link-blender).
+This is a fork working on FreeCAD 27.1 and Blender 5.3. It is based on the original work by [Viktor Salai](https://salaivv.com/2023/06/20/live-link-blender) but has been modified to work with the latest versions of FreeCAD and Blender.
+
+1. Support for FreeCAD 27.1. I am running the newest weekly build of 27.1 so that is what I recommend.
+2. Separate Export and Sync options.
+    - **Export** works like the original addon by creating a body of the currently selected FreeCAD body in Blender.
+    - **Sync** is a new operation that also creates a body of the in FreeCAD selected bodies. However it also checks if the body has already been created in Blender. If yes then it simply updates the mesh, position, rotation and material (depending on what is synced) to reflect the changes made in FreeCAD. The user can decide which data to sync. It does not change position, rotation and material by default. Modifiers and other Blender-specific data is preserved.
+3. Support for nested Assemblies.
+
+This project is still in active development and still has significant bugs and limitations. Changes made to the addon may break the link between FreeCAD and Blender. Please report any issues you encounter.
 
 ![Banner](/banner_live_link.jpg)
 
@@ -52,15 +60,3 @@ Both commands first ask whether to include the mesh, position, rotation, and mat
 If you want to be able to sync the relative positions of objects in an assembly while still being able to move the assembly in Blender, it is recommended to put the Blender model in an empty parent object. This way the relative positions of the objects in the assembly are preserved and can be synced while still being able to move the assembly as a whole.
 
 Export and Sync both support Bodies as well as Assemblies and Nested Assemblies with linked objects. Note that after the first sync from a new FreeCAD document you will need to save to ensure the document_id and object_id metadata used to sync is saved. Otherwise trying to sync after closing and reopening FreeCAD will break the link.
-
-## Notes
-
-This is a fork with the following improvements (WIP)
-
-1. Support for FreeCAD 27.1. I am running the newest weekly build of 27.1 so that is what I recommend.
-2. Separate Export and Sync options.
-    - Export works like the original addon by creating a body of the currently selected FreeCAD body in Blender.
-    - Sync is a new operation that also creates a body of the in FreeCAD selected bodies. However it also checks if the body has already been created in Blender. If yes then it simply updates the mesh, position, rotation and material (depending on what is synced) to reflect the changes made in FreeCAD. The user can decide which data to sync. It does not change Position, rotation and material by default. Modifiers and other Blender-specific data is preserved.
-3. Support for nested Assemblies
-
-This project is still in active development and still has significant bugs and limitations.
