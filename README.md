@@ -7,7 +7,20 @@ Final source code of my article [Build your own Live Links for Blender (and more
 
 ## How it works
 
-The Blender addon creates a listening socket as soon as Blender starts up. Upon clicking on `Export to Blender` or `Sync to Blender` in FreeCAD, a temporary directory is created in the system `temp` folder and an OBJ is exported to this temporary directory. Then FreeCAD will send the full path to the exported OBJ to Blender through the socket connection. Blender would then import the model and send back a success message upon which FreeCAD will close the connection and cleanup the temporary directory.
+The Blender addon creates a listening socket as soon as Blender starts up. FreeCAD exports mesh files to a temporary directory and sends Blender a JSON message containing the mesh paths, object hierarchy, transforms, and sync identity.
+
+```mermaid
+flowchart LR
+    A["FreeCAD creates/reuses UUIDs<br/>exports mesh"] -->|"JSON + IDs + mesh path"| B["Blender"]
+    B --> C{"Action"}
+    C -->|"Export"| D["Import new object"]
+    C -->|"Sync"| E["Find by document_id + instance_id"]
+    E -->|"Match"| F["Update mesh"]
+    E -->|"No match"| G["Create synced object"]
+    D --> H["Reply; FreeCAD cleans up"]
+    F --> H
+    G --> H
+```
 
 ## Installation
 
@@ -30,9 +43,9 @@ Once you have installed the scripts, open a model in FreeCAD and also keep Blend
 
 1. `Export To Blender`: By using this operation the selected model will be exported as an OBJ and imported into your running Blender instance. If done more than once it adds a new body in blender each time.
 
-2. `Sync to Blender`: By using this operation the selected model will be exported as an OBJ and imported into your running Blender Instance. This function keeps a "link" between the FreeCAD and Blender bodies. If you change the FreeCAD body and use the `Sync to Blender` function again it will update the corresponing mesh in Blender without overriding colours or modifyers. It however will override scalling and rotation changes. it is recomended to use a empty body to containe the synced body in order to be able to move, rotate and scale it.
+2. `Sync to Blender`: By using this operation the selected model will be exported as an OBJ and imported into your running Blender Instance. This function keeps a "link" between the FreeCAD and Blender bodies. If you change the FreeCAD body and use the `Sync to Blender` function again it will update the corresponing mesh in Blender without overriding colours or modifyers. It however will override scalling, position and rotation changes. it is recomended to use a empty body to containe the synced body in order to be able to move, rotate and scale it.
 
-Both these command support Bodies as well as Assemblies and Nested Assemblies with liked objetcs.
+Both these command support Bodies as well as Assemblies and Nested Assemblies with liked objetcs. Note that after the first sync from a new FreeCAD document you will need to save to ensure the document_id used to sync is saved. Otherwise trying to sync after closing and reopening FreeCAD will break the link.
 
 ## Notes
 

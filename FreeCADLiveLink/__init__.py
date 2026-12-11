@@ -4,6 +4,7 @@ import socket
 import threading
 import time
 import json
+import uuid
 from dataclasses import dataclass
 
 @dataclass
@@ -13,6 +14,8 @@ class objectClass:
     position: list = None
     rotation: list = None
     mesh: str = None
+    document_id: str = None
+    instance_id: str = None
 
 @dataclass
 class objectTreeClass:
@@ -31,6 +34,7 @@ class importCall:
     trees: list[objectTreeClass] = None 
     objects: list[importedObject] ## Soon to be deprictated
     status = None
+    error_message = None
 
 
 bl_info = {
@@ -45,127 +49,143 @@ bl_info = {
 
 import_call = importCall()
 
-def find_object_by_name(name, parent=None):
-    """Find an existing object in Blender by its name in parentheses, recursively searching the hierarchy"""
-    
-    # Determine which objects to search at this level
-    if parent is not None:
-        # Search within parent's direct children
-        objects_to_search = [child for child in bpy.data.objects if child.parent == parent]
-    else:
-        # Search only root-level objects (no parent)
-        objects_to_search = [obj for obj in bpy.data.objects if obj.parent is None]
-    
-    # Check each object at this level
-    for obj in objects_to_search:
-        # Check if object name has the format name(name)
-        if '(' in obj.name and ')' in obj.name:
-            # Extract the name from parentheses
-            start = obj.name.find('(')
-            end = obj.name.find(')')
-            existing_name = obj.name[start+1:end]
 
-            if existing_name == name:
-                return obj
-        
-        # Recursively search this object's children
-        result = find_object_by_name(name, parent=obj)
-        if result:
-            return result
-    
-    return None
+class SyncIdentityError(Exception):
+    pass
+
+
+def _is_uuid(value):
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        uuid.UUID(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _require_identity(obj):
+    '''Ensure required identity properties are valid'''
+    label = obj.label or obj.name or "unknown object"
+    if not _is_uuid(obj.document_id):
+        raise SyncIdentityError(
+            f"Malformed FreeCAD document ID for {label}: {obj.document_id!r}"
+        )
+    for segment in obj.instance_id.split("/"):
+        if not _is_uuid(segment):
+            raise SyncIdentityError(
+                f"Malformed FreeCAD instance ID for {label}: {obj.instance_id!r}"
+            )
+
+
+def find_objects_by_identity(document_id, instance_id):
+    '''Find all Blender objects with the given FreeCAD document and instance IDs.'''
+    matches = []
+    for obj in bpy.data.objects:
+        if (
+            obj.get("freecad_document_id") == document_id
+            and obj.get("freecad_instance_id") == instance_id
+        ):
+            matches.append(obj)
+    return matches
+
+
+def set_link_properties(bl_obj, obj):
+    bl_obj["freecad_document_id"] = obj.document_id or ""
+    bl_obj["freecad_instance_id"] = obj.instance_id or ""
+    bl_obj["freecad_label"] = obj.label or ""
+
+
+def _update_existing_object(existing_obj, imported_obj):
+    new_mesh = imported_obj.data
+    existing_obj.location = imported_obj.location
+    existing_obj.rotation_mode = 'QUATERNION'
+    existing_obj.rotation_quaternion = imported_obj.rotation_quaternion
+
+    if new_mesh is not None:
+        old_mesh = existing_obj.data
+        old_materials = [slot.material for slot in existing_obj.material_slots]
+
+        existing_obj.data = new_mesh
+
+        if old_materials:
+            for i, material in enumerate(old_materials):
+                if i < len(existing_obj.material_slots):
+                    existing_obj.material_slots[i].material = material
+                else:
+                    existing_obj.data.materials.append(material)
+
+        if old_mesh is not None and old_mesh.users == 0:
+            bpy.data.meshes.remove(old_mesh)
+
+    bpy.data.objects.remove(imported_obj, do_unlink=True)
 
 def import_objectTree(tree: objectTreeClass, parent=None):
-    try:
-        global import_call
+    obj = tree.object
+    existing_obj = None
 
-        obj = tree.object
-        bl_obj = None
-        
-        if obj.mesh == None:
-            # No mesh to import, create an empty object with sphere display
-            bl_obj = bpy.data.objects.new(obj.label or "Empty", None)
-            bl_obj.empty_display_type = 'SPHERE'
-            bpy.context.collection.objects.link(bl_obj)
+    if import_call.method == "sync":
+        _require_identity(obj)
+
+        matches = find_objects_by_identity(obj.document_id, obj.instance_id)
+        if len(matches) > 1:
+            raise SyncIdentityError(
+                f"Ambiguous Blender sync identity for document {obj.document_id}, "
+                f"instance {obj.instance_id}: "
+                f"{', '.join(sorted(m.name for m in matches))}"
+            )
+
+        if matches:
+            existing_obj = matches[0]
         else:
-            # import mesh from tree.mesh using Blender 4.0+ operator
-            bpy.ops.wm.obj_import(filepath=obj.mesh, forward_axis='Y', up_axis='Z')
-            bl_obj = bpy.context.selected_objects[0]
-        
-        if obj.rotation:
-            bl_obj.rotation_mode = 'QUATERNION'
-            # Freecad uses (x, y, z, w) and Blender uses (w, x, y, z)
-            bl_obj.rotation_quaternion = (obj.rotation[3], obj.rotation[0], obj.rotation[1], obj.rotation[2])
-        if obj.position:
-            bl_obj.location = (obj.position[0], obj.position[1], obj.position[2])
+            existing_obj = None
 
-        if parent:
-            bl_obj.parent = parent       
+    elif import_call.method == "export":
+        if obj.document_id or obj.instance_id:
+            _require_identity(obj)
+
+    if obj.mesh == None:
+        # No mesh to import, create an empty object with sphere display
+        bl_obj = bpy.data.objects.new(obj.label or "Empty", None)
+        bl_obj.empty_display_type = 'SPHERE'
+        bpy.context.collection.objects.link(bl_obj)
+    else:
+        # import mesh from tree.mesh using Blender 4.0+ operator
+        bpy.ops.wm.obj_import(filepath=obj.mesh, forward_axis='Y', up_axis='Z')
+        bl_obj = bpy.context.selected_objects[0]
+
+    if obj.rotation:
+        bl_obj.rotation_mode = 'QUATERNION'
+        # Freecad uses (x, y, z, w) and Blender uses (w, x, y, z)
+        bl_obj.rotation_quaternion = (obj.rotation[3], obj.rotation[0], obj.rotation[1], obj.rotation[2])
+    if obj.position:
+        bl_obj.location = (obj.position[0], obj.position[1], obj.position[2])
+
+    if parent:
+        bl_obj.parent = parent
+    else:
+        # Apply scale to parent objects (FreeCAD uses mm, Blender uses m)
+        bl_obj.scale = (0.001, 0.001, 0.001)
+
+    # Determine which object to use for parenting children
+    final_obj = bl_obj
+
+    if import_call.method == "sync":
+        if existing_obj is not None:
+            _update_existing_object(existing_obj, bl_obj)
+            set_link_properties(existing_obj, obj)
+            final_obj = existing_obj
         else:
-            # Apply scale to parent objects (FreeCAD uses mm, Blender uses m)
-            bl_obj.scale = (0.001, 0.001, 0.001)
-            #bpy.ops.object.transform_apply(scale=True)
-
-        # Determine which object to use for parenting children
-        final_obj = bl_obj
-        
-        if import_call.method == "sync":
-            new_name = f"{obj.label}({obj.name})"
-            existing_obj = find_object_by_name(obj.name, parent=parent)
-            if existing_obj:
-                # Sync: Replace the existing object's mesh data
-                old_mesh = existing_obj.data
-                new_mesh = bl_obj.data
-
-                new_position = bl_obj.location
-                new_rotation = bl_obj.rotation_quaternion
-                existing_obj.location = new_position
-                existing_obj.rotation_mode = 'QUATERNION'
-                existing_obj.rotation_quaternion = new_rotation
-                
-                # Only replace mesh data if both objects have meshes
-                if old_mesh is not None and new_mesh is not None:
-                    # Store existing materials
-                    old_materials = [slot.material for slot in existing_obj.material_slots]
-                    
-                    # Replace mesh data
-                    existing_obj.data = new_mesh
-                    existing_obj.name = new_name
-                    
-                    # Restore materials to the updated mesh
-                    if old_materials:
-                        for i, mat in enumerate(old_materials):
-                            if i < len(existing_obj.material_slots):
-                                existing_obj.material_slots[i].material = mat
-                            else:
-                                # Add new material slot if needed
-                                existing_obj.data.materials.append(mat)
-                    
-                    # Clean up the old mesh
-                    if old_mesh.users == 0:
-                        bpy.data.meshes.remove(old_mesh)
-                elif old_mesh is None and new_mesh is None:
-                    # Both are empties, just update the name
-                    existing_obj.name = new_name
-                
-                # Remove the temporary imported object
-                bpy.data.objects.remove(bl_obj, do_unlink=True)
-                
-                # Use the existing object for parenting children
-                final_obj = existing_obj
-            else:
-                # New object in sync mode: use name(label) format
-                bl_obj.name = new_name
-                final_obj = bl_obj
-        elif import_call.method == "export":
-            bl_obj.name = obj.label or "ExportedObject"
+            bl_obj.name = obj.label or "SyncedObject"
+            set_link_properties(bl_obj, obj)
             final_obj = bl_obj
+    elif import_call.method == "export":
+        bl_obj.name = obj.label or "ExportedObject"
+        set_link_properties(bl_obj, obj)
+        final_obj = bl_obj
 
-        for child in tree.children:
-            import_objectTree(child, parent=final_obj)
-
-    except Exception as e:
-        print(f"Import error: {e}") 
+    for child in tree.children:
+        import_objectTree(child, parent=final_obj)
 
 def obj_data_monitor():
     global import_call
@@ -176,10 +196,14 @@ def obj_data_monitor():
                 import_objectTree(tree)
             import_call.path = None
             import_call.trees = None
-            import_call.status = 'SUCCESS'    
+            import_call.error_message = None
+            import_call.status = 'SUCCESS'
         except Exception as e:
-            print(str(e))
-            import_call.status = 'FAILURE'    
+            print(f"Import error: {e}")
+            import_call.path = None
+            import_call.trees = None
+            import_call.error_message = str(e)
+            import_call.status = 'FAILURE'
     return 1.0
 
 def create_objectTree_from_dict(data) -> objectTreeClass:
@@ -190,6 +214,8 @@ def create_objectTree_from_dict(data) -> objectTreeClass:
         position=obj_data.get("position"),
         rotation=obj_data.get("rotation"),
         mesh=obj_data.get("mesh_path"),
+        document_id=obj_data.get("document_id"),
+        instance_id=obj_data.get("instance_id"),
     )
 
     children_data = data.get("children", [])
@@ -233,13 +259,14 @@ def receive_data():
                 continue  # Incomplete JSON, keep reading
         
         data = b''.join(data_chunks).decode()
-        print(f"Received data: {data}")
+        print(f"Received {len(data)} bytes from FreeCAD")
 
         # Parse the JSON data
         try:
             message_data = json.loads(data)
             method = message_data.get("method")
             import_call.path = message_data.get("path")
+            import_call.error_message = None
             objects_data = message_data.get("objects", [])
 
             if method == "sync" or method == "export":
@@ -261,7 +288,8 @@ def receive_data():
                 connection.sendall("Successfully imported OBJ!".encode())
                 break
             elif import_call.status == 'FAILURE':
-                connection.sendall("Failed imported OBJ.".encode())
+                error_message = import_call.error_message or "Failed imported OBJ."
+                connection.sendall(error_message[:1024].encode())
                 break
             else:
                 time.sleep(3)

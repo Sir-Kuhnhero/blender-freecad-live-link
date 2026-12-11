@@ -1,6 +1,7 @@
 import sys
 import os
 import json
+import uuid
 
 import socket
 from PySide6 import QtWidgets
@@ -23,6 +24,8 @@ class objectClass:
     rotation: App.Rotation = None
     mesh: Mesh = None
     mesh_path: str = None
+    document_id: str = None
+    instance_id: str = None
 
 @dataclass
 class objectTreeClass:
@@ -37,10 +40,48 @@ class objectTreeClass:
                 "position": [self.object.position.x, self.object.position.y, self.object.position.z] if self.object.position else [0, 0, 0],
                 "rotation": [self.object.rotation.Q[0], self.object.rotation.Q[1], self.object.rotation.Q[2], self.object.rotation.Q[3]] if self.object.rotation else [1, 0, 0, 0],
                 "mesh": self.object.mesh.Name if self.object.mesh else None,
-                "mesh_path": self.object.mesh_path
+                "mesh_path": self.object.mesh_path,
+                "document_id": self.object.document_id,
+                "instance_id": self.object.instance_id
             },
             "children": [child.to_dict() for child in self.children]
         }
+
+
+METADATA_OBJECT_NAME = "FreeCADLiveLinkMetadata"
+DOCUMENT_ID_PROPERTY = "FreeCADLiveLinkDocumentId"
+OBJECT_ID_PROPERTY = "FreeCADLiveLinkObjectId"
+IDENTITY_GROUP = "FreeCAD Live Link"
+
+
+def _get_or_create_id(obj, property_name, description):
+    if not hasattr(obj, property_name):
+        obj.addProperty("App::PropertyString", property_name, IDENTITY_GROUP, description)
+    value = getattr(obj, property_name, None)
+    if not value:
+        value = str(uuid.uuid4())
+        setattr(obj, property_name, value)
+    return str(value)
+
+
+def get_document_id(doc):
+    metadata = doc.getObject(METADATA_OBJECT_NAME)
+    if metadata is None:
+        metadata = doc.addObject("App::FeaturePython", METADATA_OBJECT_NAME)
+        metadata.Label = "FreeCAD Live Link Metadata"
+        view_object = getattr(metadata, "ViewObject", None)
+        if view_object is not None:
+            view_object.Visibility = False
+    
+    return _get_or_create_id(
+        metadata, DOCUMENT_ID_PROPERTY, "Persistent document identity for Blender sync"
+    )
+
+
+def get_object_id(obj):
+    return _get_or_create_id(
+        obj, OBJECT_ID_PROPERTY, "Persistent FreeCAD object identity for Blender sync"
+    )
 
 
 def print_object_tree(tree: objectTreeClass, indent=0):
@@ -63,6 +104,9 @@ def sync_or_export_to_blender(method):
 
         objectTrees = create_objectTree(doc, objects_to_export)
 
+        if not objectTrees:
+            raise RuntimeError("No objects to export")
+
         print_object_tree(objectTrees[0])
 
         if objectTrees:
@@ -79,7 +123,13 @@ def sync_or_export_to_blender(method):
             message = json.dumps(message_data)
            
             try:
-                send_message_to_blender(message)
+                status_message = send_message_to_blender(message)
+                if not status_message.startswith("Successfully"):
+                    QtWidgets.QMessageBox.warning(
+                        Gui.getMainWindow(),
+                        "Blender sync failed",
+                        status_message,
+                    )
             except ConnectionRefusedError:
                 QtWidgets.QMessageBox.warning(
                     Gui.getMainWindow(),
@@ -97,22 +147,30 @@ def sync_or_export_to_blender(method):
         for x in selection:
             Gui.Selection.addSelection(doc.Name, x.ObjectName)
 
-def create_objectTree(doc, objects_to_export) -> list[objectTreeClass]:
+def create_objectTree(doc, objects_to_export, parent_instance_path=None) -> list[objectTreeClass]:
     # Create temporary document to store meshes
     tmp_doc = App.newDocument('meshes_to_export', temp=True)
 
     objectTrees = []
+    document_id = get_document_id(doc)
+    parent_instance_path = parent_instance_path or []
 
     angular_deflection = 0.07  # Default angular deflection
 
     for o in objects_to_export:
+        if o is None or o.Name == METADATA_OBJECT_NAME:
+            continue
+
         obj = objectClass()
         children = []
-        
+        instance_path = parent_instance_path + [get_object_id(o)]
+
         # universal properties
         obj.name = o.Name
         obj.label = o.Label
-        
+        obj.document_id = document_id
+        obj.instance_id = "/".join(instance_path)
+
         if o.TypeId == 'Mesh::Feature':
             obj.position = o.Placement.Base
             obj.rotation = o.Placement.Rotation
@@ -121,7 +179,7 @@ def create_objectTree(doc, objects_to_export) -> list[objectTreeClass]:
             # Create mesh at origin by using shape without placement
             shape_copy = o.Shape.copy()
             shape_copy.Placement = App.Placement()
-            
+
             mesh = tmp_doc.addObject('Mesh::Feature', f'{doc.Name}_{o.Name}')
             mesh.Mesh = MeshPart.meshFromShape(
                 shape_copy, LinearDeflection=0.1, AngularDeflection=angular_deflection, Relative=False
@@ -134,7 +192,7 @@ def create_objectTree(doc, objects_to_export) -> list[objectTreeClass]:
             # Create mesh at origin by using shape without placement
             shape_copy = o.Shape.copy()
             shape_copy.Placement = App.Placement()
-            
+
             mesh = tmp_doc.addObject('Mesh::Feature', f'{doc.Name}_{o.Name}')
             mesh.Mesh = MeshPart.meshFromShape(
                 shape_copy, LinearDeflection=0.1, AngularDeflection=angular_deflection, Relative=False
@@ -146,14 +204,17 @@ def create_objectTree(doc, objects_to_export) -> list[objectTreeClass]:
         elif o.TypeId == 'Assembly::AssemblyObject':
             obj.rotation = o.Placement.Rotation
             obj.position = o.Placement.Base
-            children = create_objectTree(doc, o.Group)
+            children = create_objectTree(
+                doc, o.Group, parent_instance_path=instance_path
+            )
         elif o.TypeId == 'Assembly::AssemblyLink':
             obj.rotation = o.Placement.Rotation
             obj.position = o.Placement.Base
-            children = create_objectTree(doc, [o.LinkedObject])
+            children = create_objectTree(
+                doc, [o.LinkedObject], parent_instance_path=instance_path
+            )
         else:
             # Skip unsupported object types (like Joint Groups)
-            # App.Console.PrintMessage(f"Skipping unsupported object type: {o.TypeId} ({o.Name})\n")
             continue
 
         objectTrees.append(objectTreeClass(object=obj, children=children))
