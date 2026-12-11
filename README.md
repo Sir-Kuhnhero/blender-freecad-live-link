@@ -25,7 +25,7 @@ flowchart LR
 ## Installation
 
 1. Place the folder `BlenderLiveLink` inside the Mod directory of FreeCAD installation folder. Refer to [this page](https://wiki.freecad.org/Installing_more_workbenches) in the FreeCAD wiki for platform-specific instructions.
-2. Place the folder `FreeCADLiveLink` inside the Blender addons directory. Refer to [this page](https://docs.blender.org/manual/en/latest/advanced/blender_directory_layout.html) in the Blender documentation for platform-specific instructions. Then enable the addon from the your Preferences.
+2. Place the folder `FreeCADLiveLink` inside the Blender addons directory. Refer to [this page](https://docs.blender.org/manual/en/latest/advanced/blender_directory_layout.html) in the Blender documentation for platform-specific instructions. Then enable the addon from your Preferences.
 
 ### Flatpak quirks
 
@@ -35,26 +35,30 @@ During sync the addon creates temporary files in the system temp directory. By d
 flatpak override --user --filesystem=/tmp:ro org.blender.Blender
 ```
 
-I have not tested with FreeCAD as a flatpak but that will likely require a simmilar override to ensure it has write access to the temp directory.
+I have not tested with FreeCAD as a flatpak but that will likely require a similar override to ensure it has write access to the temp directory.
 
 ## Usage
 
 Once you have installed the scripts, open a model in FreeCAD and also keep Blender running. Click on the `Blender` menu in FreeCAD menu bar and you will see two commands
 
-1. `Export To Blender`: By using this operation the selected model will be exported as an OBJ and imported into your running Blender instance. If done more than once it adds a new body in blender each time.
+1. `Export To Blender`: By using this operation the selected model will be exported as an OBJ and imported into your running Blender instance. If done more than once it adds a new body in blender each time. The exported model is not linked to FreeCAD and will not update even if `sync to Blender` is used.
 
-2. `Sync to Blender`: By using this operation the selected model will be exported as an OBJ and imported into your running Blender Instance. This function keeps a "link" between the FreeCAD and Blender bodies. If you change the FreeCAD body and use the `Sync to Blender` function again it will update the corresponing mesh in Blender without overriding colours or modifyers. It however will override scalling, position and rotation changes. it is recomended to use a empty body to containe the synced body in order to be able to move, rotate and scale it.
+2. `Sync to Blender`: By using this operation the selected model will be exported as an OBJ and imported into your running Blender instance. This function keeps a "link" between the FreeCAD and Blender bodies. If you change the FreeCAD body and use the `Sync to Blender` function again it will update the corresponding model in Blender without overriding modifiers and the like.
 
-Both these command support Bodies as well as Assemblies and Nested Assemblies with liked objetcs. Note that after the first sync from a new FreeCAD document you will need to save to ensure the document_id used to sync is saved. Otherwise trying to sync after closing and reopening FreeCAD will break the link.
+Both commands first ask whether to include the mesh, position, rotation, and material color. If any of these are unchecked, the corresponding data will not be sent to Blender. For mesh this means the Blender model will be an empty object, while for position, rotation, and material color the Blender model will keep its current values. If the model does not exist in Blender, position and rotation will be set to (0, 0, 0) and no material is assigned.
+
+If you want to be able to sync the relative positions of objects in an assembly while still being able to move the assembly in Blender, it is recommended to put the Blender model in an empty parent object. This way the relative positions of the objects in the assembly are preserved and can be synced while still being able to move the assembly as a whole.
+
+Export and Sync both support Bodies as well as Assemblies and Nested Assemblies with linked objects. Note that after the first sync from a new FreeCAD document you will need to save to ensure the document_id and object_id metadata used to sync is saved. Otherwise trying to sync after closing and reopening FreeCAD will break the link.
 
 ## Notes
 
-This is a forke with the following improvements (WIP)
+This is a fork with the following improvements (WIP)
 
-1. Support for FreeCAD 27.1. I am runnign the newest weekly build of 27.1 so that is what I recomend.
-2. Seperate Export and Sync options.
-    - Export works like the original addon by creating a body of the currently selected FreeCAD body in blender
-    - Sync is a new operation that also creates a bodie of the in FreeCAD selected bodies. However it also checks if the body have already been created in blender. If yes then it simply updates the mesh to reflect the changes made in FreeCAD. It does not chage Position, Modifyers and material.  
-3. Support for nested Assenblies
+1. Support for FreeCAD 27.1. I am running the newest weekly build of 27.1 so that is what I recommend.
+2. Separate Export and Sync options.
+    - Export works like the original addon by creating a body of the currently selected FreeCAD body in Blender.
+    - Sync is a new operation that also creates a body of the in FreeCAD selected bodies. However it also checks if the body has already been created in Blender. If yes then it simply updates the mesh, position, rotation and material (depending on what is synced) to reflect the changes made in FreeCAD. The user can decide which data to sync. It does not change Position, rotation and material by default. Modifiers and other Blender-specific data is preserved.
+3. Support for nested Assemblies
 
 This project is still in active development and still has significant bugs and limitations.

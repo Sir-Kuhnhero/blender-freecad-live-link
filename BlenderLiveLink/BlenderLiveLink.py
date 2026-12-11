@@ -24,6 +24,7 @@ class objectClass:
     rotation: App.Rotation = None
     mesh: Mesh = None
     mesh_path: str = None
+    material: list = None
     document_id: str = None
     instance_id: str = None
 
@@ -37,10 +38,11 @@ class objectTreeClass:
             "object": {
                 "name": self.object.name,
                 "label": self.object.label,
-                "position": [self.object.position.x, self.object.position.y, self.object.position.z] if self.object.position else [0, 0, 0],
-                "rotation": [self.object.rotation.Q[0], self.object.rotation.Q[1], self.object.rotation.Q[2], self.object.rotation.Q[3]] if self.object.rotation else [1, 0, 0, 0],
+                "position": [self.object.position.x, self.object.position.y, self.object.position.z] if self.object.position is not None else None,
+                "rotation": [self.object.rotation.Q[0], self.object.rotation.Q[1], self.object.rotation.Q[2], self.object.rotation.Q[3]] if self.object.rotation is not None else None,
                 "mesh": self.object.mesh.Name if self.object.mesh else None,
                 "mesh_path": self.object.mesh_path,
+                "material": list(self.object.material) if self.object.material is not None else None,
                 "document_id": self.object.document_id,
                 "instance_id": self.object.instance_id
             },
@@ -84,13 +86,48 @@ def get_object_id(obj):
     )
 
 
+def _get_material(obj):
+    '''Placeholder function to get the material of an object.'''
+    color = [0.5, 0.5, 0.5]
+    return tuple(float(component) for component in color[:3])
+
+
 def print_object_tree(tree: objectTreeClass, indent=0):
     App.Console.PrintMessage(' ' * indent + f"Object Name: {tree.object.name}, Label: {tree.object.label}, Position: {tree.object.position}, Rotation: {tree.object.rotation}, Mesh: {tree.object.mesh}\n")
     for child in tree.children:
         print_object_tree(child, indent + 4)
 
+def confirm_sync_options(method):
+    dialog = QtWidgets.QDialog(Gui.getMainWindow())
+    dialog.setWindowTitle(f"Blender {method.capitalize()} options")
+
+    layout = QtWidgets.QVBoxLayout(dialog)
+    layout.addWidget(QtWidgets.QLabel(f"Choose what to {method}:"))
+
+    checkboxes = {}
+    for label in ("Mesh", "Position", "Rotation", "Material"):
+        checkbox = QtWidgets.QCheckBox(label)
+        checkbox.setChecked(label in ("Mesh"))
+        layout.addWidget(checkbox)
+        checkboxes[label.lower()] = checkbox
+
+    buttons = QtWidgets.QDialogButtonBox(
+        QtWidgets.QDialogButtonBox.StandardButton.Yes
+        | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+    )
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+
+    if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+        return None
+    return {name: checkbox.isChecked() for name, checkbox in checkboxes.items()}
+
 def sync_or_export_to_blender(method):
     """Export objects to Blender as new bodies (using only label as name)"""
+    selection = []
+    doc = None
+    confirmed = False
     try:
         doc = App.activeDocument()
         if not doc:
@@ -102,7 +139,12 @@ def sync_or_export_to_blender(method):
         if not objects_to_export:
             raise RuntimeError("No objects selected to export")
 
-        objectTrees = create_objectTree(doc, objects_to_export)
+        options = confirm_sync_options(method)
+        if not options:
+            return
+        confirmed = True
+
+        objectTrees = create_objectTree(doc, objects_to_export, options)
 
         if not objectTrees:
             raise RuntimeError("No objects to export")
@@ -143,11 +185,12 @@ def sync_or_export_to_blender(method):
             raise RuntimeError("No objects to export")
 
     finally:
-        App.closeDocument('meshes_to_export')
-        for x in selection:
-            Gui.Selection.addSelection(doc.Name, x.ObjectName)
+        if confirmed:
+            App.closeDocument('meshes_to_export')
+            for x in selection:
+                Gui.Selection.addSelection(doc.Name, x.ObjectName)
 
-def create_objectTree(doc, objects_to_export, parent_instance_path=None) -> list[objectTreeClass]:
+def create_objectTree(doc, objects_to_export, options, parent_instance_path=None) -> list[objectTreeClass]:
     # Create temporary document to store meshes
     tmp_doc = App.newDocument('meshes_to_export', temp=True)
 
@@ -157,65 +200,65 @@ def create_objectTree(doc, objects_to_export, parent_instance_path=None) -> list
 
     angular_deflection = 0.07  # Default angular deflection
 
-    for o in objects_to_export:
-        if o is None or o.Name == METADATA_OBJECT_NAME:
+    for body in objects_to_export:
+        if body is None or body.Name == METADATA_OBJECT_NAME or body.TypeId not in (
+            'Mesh::Feature',
+            'PartDesign::Body',
+            'App::Link',
+            'Assembly::AssemblyObject',
+            'Assembly::AssemblyLink',
+        ):
             continue
 
         obj = objectClass()
         children = []
-        instance_path = parent_instance_path + [get_object_id(o)]
+        instance_path = parent_instance_path + [get_object_id(body)]
 
         # universal properties
-        obj.name = o.Name
-        obj.label = o.Label
+        obj.name = body.Name
+        obj.label = body.Label
         obj.document_id = document_id
         obj.instance_id = "/".join(instance_path)
+        if options["material"]:
+            obj.material = _get_material(body)
+        if options["position"]:
+            obj.position = body.Placement.Base
+        if options["rotation"]:
+            obj.rotation = body.Placement.Rotation
 
-        if o.TypeId == 'Mesh::Feature':
-            obj.position = o.Placement.Base
-            obj.rotation = o.Placement.Rotation
-            obj.mesh = o
-        elif o.TypeId == 'PartDesign::Body':
-            # Create mesh at origin by using shape without placement
-            shape_copy = o.Shape.copy()
-            shape_copy.Placement = App.Placement()
+        if body.TypeId == 'Mesh::Feature':
+            if options["mesh"]:
+                obj.mesh = body
+        elif body.TypeId == 'PartDesign::Body':
+            if options["mesh"]:
+                # Create mesh at origin by using shape without placement
+                shape_copy = body.Shape.copy()
+                shape_copy.Placement = App.Placement()
 
-            mesh = tmp_doc.addObject('Mesh::Feature', f'{doc.Name}_{o.Name}')
-            mesh.Mesh = MeshPart.meshFromShape(
-                shape_copy, LinearDeflection=0.1, AngularDeflection=angular_deflection, Relative=False
-            )
+                mesh = tmp_doc.addObject('Mesh::Feature', f'{doc.Name}_{body.Name}')
+                mesh.Mesh = MeshPart.meshFromShape(
+                    shape_copy, LinearDeflection=0.1, AngularDeflection=angular_deflection, Relative=False
+                )
+                obj.mesh = mesh
+        elif body.TypeId == 'App::Link':
+            if options["mesh"]:
+                # Create mesh at origin by using shape without placement
+                shape_copy = body.Shape.copy()
+                shape_copy.Placement = App.Placement()
 
-            obj.position = o.Placement.Base
-            obj.rotation = o.Placement.Rotation
-            obj.mesh = mesh
-        elif o.TypeId == 'App::Link':
-            # Create mesh at origin by using shape without placement
-            shape_copy = o.Shape.copy()
-            shape_copy.Placement = App.Placement()
-
-            mesh = tmp_doc.addObject('Mesh::Feature', f'{doc.Name}_{o.Name}')
-            mesh.Mesh = MeshPart.meshFromShape(
-                shape_copy, LinearDeflection=0.1, AngularDeflection=angular_deflection, Relative=False
-            )
-
-            obj.position = o.Placement.Base
-            obj.rotation = o.Placement.Rotation
-            obj.mesh = mesh
-        elif o.TypeId == 'Assembly::AssemblyObject':
-            obj.rotation = o.Placement.Rotation
-            obj.position = o.Placement.Base
+                mesh = tmp_doc.addObject('Mesh::Feature', f'{doc.Name}_{body.Name}')
+                mesh.Mesh = MeshPart.meshFromShape(
+                    shape_copy, LinearDeflection=0.1, AngularDeflection=angular_deflection, Relative=False
+                )
+                obj.mesh = mesh
+        elif body.TypeId == 'Assembly::AssemblyObject':
             children = create_objectTree(
-                doc, o.Group, parent_instance_path=instance_path
+                doc, body.Group, options, parent_instance_path=instance_path
             )
-        elif o.TypeId == 'Assembly::AssemblyLink':
-            obj.rotation = o.Placement.Rotation
-            obj.position = o.Placement.Base
+        elif body.TypeId == 'Assembly::AssemblyLink':
             children = create_objectTree(
-                doc, [o.LinkedObject], parent_instance_path=instance_path
+                doc, [body.LinkedObject], options, parent_instance_path=instance_path
             )
-        else:
-            # Skip unsupported object types (like Joint Groups)
-            continue
 
         objectTrees.append(objectTreeClass(object=obj, children=children))
 
@@ -230,10 +273,9 @@ def export_meshes(doc, temp_dir, objectTrees):
             Mesh.export([tree.object.mesh], object_path)
             
             tree.object.mesh_path = object_path
-            new_trees.append(tree)
         if tree.children:
             tree.children = export_meshes(doc, temp_dir, tree.children)
-            new_trees.append(tree)
+        new_trees.append(tree)
     
     return new_trees
 

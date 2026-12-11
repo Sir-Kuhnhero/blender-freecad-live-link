@@ -14,6 +14,7 @@ class objectClass:
     position: list = None
     rotation: list = None
     mesh: str = None
+    material: list = None
     document_id: str = None
     instance_id: str = None
 
@@ -96,11 +97,43 @@ def set_link_properties(bl_obj, obj):
     bl_obj["freecad_label"] = obj.label or ""
 
 
-def _update_existing_object(existing_obj, imported_obj):
+def _set_material_color(bl_obj, color):
+    if not color or bl_obj.data is None:
+        return
+    if len(color) not in (3, 4):
+        raise ValueError(f"Expected an RGB or RGBA material color, got {color!r}")
+
+    rgb = tuple(float(component) for component in color[:3])
+    alpha = float(color[3]) if len(color) == 4 else 1.0
+    rgba = rgb + (alpha,)
+
+    if bl_obj.data.users > 1:
+        bl_obj.data = bl_obj.data.copy()
+
+    # get materials or create a new one if none exist
+    mesh_materials = bl_obj.data.materials
+    if not mesh_materials:
+        mesh_materials.append(
+            bpy.data.materials.new(name=f"{bl_obj.name} Material")
+        )
+
+    material = mesh_materials[0]
+    if material.users > 1:
+        material = material.copy()
+        mesh_materials[0] = material
+
+    # Update the first material's color and ensure it's unique to this object
+    material.diffuse_color = rgba
+    if material.use_nodes and material.node_tree:
+        shader = material.node_tree.nodes.get("Principled BSDF")
+        base_color = shader.inputs.get("Base Color") if shader else None
+        if base_color:
+            base_color.default_value = rgba
+
+
+def _update_existing_object_mesh(existing_obj, imported_obj):
+    '''Updates the mesh of an existing Blender object with the imported mesh, preserving materials.'''
     new_mesh = imported_obj.data
-    existing_obj.location = imported_obj.location
-    existing_obj.rotation_mode = 'QUATERNION'
-    existing_obj.rotation_quaternion = imported_obj.rotation_quaternion
 
     if new_mesh is not None:
         old_mesh = existing_obj.data
@@ -121,17 +154,17 @@ def _update_existing_object(existing_obj, imported_obj):
     bpy.data.objects.remove(imported_obj, do_unlink=True)
 
 def import_objectTree(tree: objectTreeClass, parent=None):
-    obj = tree.object
+    obj_context = tree.object
     existing_obj = None
 
     if import_call.method == "sync":
-        _require_identity(obj)
+        _require_identity(obj_context)
 
-        matches = find_objects_by_identity(obj.document_id, obj.instance_id)
+        matches = find_objects_by_identity(obj_context.document_id, obj_context.instance_id)
         if len(matches) > 1:
             raise SyncIdentityError(
-                f"Ambiguous Blender sync identity for document {obj.document_id}, "
-                f"instance {obj.instance_id}: "
+                f"Ambiguous Blender sync identity for document {obj_context.document_id}, "
+                f"instance {obj_context.instance_id}: "
                 f"{', '.join(sorted(m.name for m in matches))}"
             )
 
@@ -141,25 +174,19 @@ def import_objectTree(tree: objectTreeClass, parent=None):
             existing_obj = None
 
     elif import_call.method == "export":
-        if obj.document_id or obj.instance_id:
-            _require_identity(obj)
+        if obj_context.document_id or obj_context.instance_id:
+            _require_identity(obj_context)
 
-    if obj.mesh == None:
+    # Create a new Blender object for the imported FreeCAD object
+    if obj_context.mesh == None:
         # No mesh to import, create an empty object with sphere display
-        bl_obj = bpy.data.objects.new(obj.label or "Empty", None)
+        bl_obj = bpy.data.objects.new(obj_context.label or "Empty", None)
         bl_obj.empty_display_type = 'SPHERE'
         bpy.context.collection.objects.link(bl_obj)
     else:
         # import mesh from tree.mesh using Blender 4.0+ operator
-        bpy.ops.wm.obj_import(filepath=obj.mesh, forward_axis='Y', up_axis='Z')
+        bpy.ops.wm.obj_import(filepath=obj_context.mesh, forward_axis='Y', up_axis='Z')
         bl_obj = bpy.context.selected_objects[0]
-
-    if obj.rotation:
-        bl_obj.rotation_mode = 'QUATERNION'
-        # Freecad uses (x, y, z, w) and Blender uses (w, x, y, z)
-        bl_obj.rotation_quaternion = (obj.rotation[3], obj.rotation[0], obj.rotation[1], obj.rotation[2])
-    if obj.position:
-        bl_obj.location = (obj.position[0], obj.position[1], obj.position[2])
 
     if parent:
         bl_obj.parent = parent
@@ -168,21 +195,34 @@ def import_objectTree(tree: objectTreeClass, parent=None):
         bl_obj.scale = (0.001, 0.001, 0.001)
 
     # Determine which object to use for parenting children
-    final_obj = bl_obj
+    final_obj = None
 
+    # Handle the import method (sync or export) and set properties accordingly
     if import_call.method == "sync":
         if existing_obj is not None:
-            _update_existing_object(existing_obj, bl_obj)
-            set_link_properties(existing_obj, obj)
+            _update_existing_object_mesh(existing_obj, bl_obj)
+            set_link_properties(existing_obj, obj_context)
             final_obj = existing_obj
         else:
-            bl_obj.name = obj.label or "SyncedObject"
-            set_link_properties(bl_obj, obj)
+            bl_obj.name = obj_context.label or "SyncedObject"
+            set_link_properties(bl_obj, obj_context)
             final_obj = bl_obj
     elif import_call.method == "export":
-        bl_obj.name = obj.label or "ExportedObject"
-        set_link_properties(bl_obj, obj)
+        bl_obj.name = obj_context.label or "ExportedObject"
+        set_link_properties(bl_obj, obj_context)
         final_obj = bl_obj
+
+    # Set / update object Rotation, position and material color
+
+    if obj_context.rotation is not None:
+        final_obj.rotation_mode = 'QUATERNION'
+        # Freecad uses (x, y, z, w) and Blender uses (w, x, y, z)
+        final_obj.rotation_quaternion = (obj_context.rotation[3], obj_context.rotation[0], obj_context.rotation[1], obj_context.rotation[2])
+
+    if obj_context.position is not None:
+        final_obj.location = (obj_context.position[0], obj_context.position[1], obj_context.position[2])
+
+    _set_material_color(final_obj, obj_context.material)
 
     for child in tree.children:
         import_objectTree(child, parent=final_obj)
@@ -214,6 +254,7 @@ def create_objectTree_from_dict(data) -> objectTreeClass:
         position=obj_data.get("position"),
         rotation=obj_data.get("rotation"),
         mesh=obj_data.get("mesh_path"),
+        material=obj_data.get("material"),
         document_id=obj_data.get("document_id"),
         instance_id=obj_data.get("instance_id"),
     )
