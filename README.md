@@ -27,6 +27,8 @@ flowchart LR
 1. Place the folder `BlenderLiveLink` inside the Mod directory of FreeCAD installation folder. Refer to [this page](https://wiki.freecad.org/Installing_more_workbenches) in the FreeCAD wiki for platform-specific instructions.
 2. Place the folder `FreeCADLiveLink` inside the Blender addons directory. Refer to [this page](https://docs.blender.org/manual/en/latest/advanced/blender_directory_layout.html) in the Blender documentation for platform-specific instructions. Then enable the addon from your Preferences.
 
+If you are using the newest weekly build of FreeCAD 27.1 as an AppImage, and Blender 5.3 as a flatpak you can run the `install.sh` script to automatically copy the addon folders to the correct locations.
+
 ### Flatpak quirks
 
 During sync the addon creates temporary files in the system temp directory. By default, flatpak applications are not able to access this temp directory. If you are running Blender as a flatpak ensure it has read access to the temp directory:
