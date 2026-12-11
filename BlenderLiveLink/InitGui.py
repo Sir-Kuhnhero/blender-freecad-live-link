@@ -1,14 +1,19 @@
 import FreeCADGui as Gui
+from PySide6.QtCore import QTimer
+
+print("Loading Blender Live Link addon...")
 
 
-def runStartupMacros(name):
-    if name != "NoneWorkbench":
-        Gui.getMainWindow().workbenchActivated.disconnect(runStartupMacros)
-        import BlenderLiveLink
-        BlenderLiveLink.create_menu()
+def create_menu():
+    import BlenderLiveLink
+
+    if BlenderLiveLink.create_menu():
+        print("Blender Live Link menu added.")
 
 
-import __main__
-__main__.runStartupMacros = runStartupMacros
+def workbench_activated(name, schedule=QTimer.singleShot, add_menu=create_menu):
+    schedule(0, add_menu)
 
-Gui.getMainWindow().workbenchActivated.connect(runStartupMacros)
+
+Gui.getMainWindow().workbenchActivated.connect(workbench_activated)
+QTimer.singleShot(0, create_menu)

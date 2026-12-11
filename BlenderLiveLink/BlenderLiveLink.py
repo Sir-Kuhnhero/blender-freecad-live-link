@@ -180,6 +180,13 @@ def send_message_to_blender(message):
     return status_message
 
 def create_menu():
+    main_menu = Gui.getMainWindow().menuBar()
+    if any(
+        action.menu() and action.menu().title() == "Blender"
+        for action in main_menu.actions()
+    ):
+        return False
+
     menu = QtWidgets.QMenu("Blender")
 
     actionExport = QAction("Export to Blender", menu)
@@ -190,5 +197,12 @@ def create_menu():
     actionSync.triggered.connect(lambda: sync_or_export_to_blender("sync"))
     menu.addAction(actionSync)
 
-    main_menu = Gui.getMainWindow().menuBar()
-    main_menu.addMenu(menu)
+    help_action = next(
+        (action for action in main_menu.actions() if action.text().replace("&", "") == "Help"),
+        None,
+    )
+    if help_action:
+        main_menu.insertMenu(help_action, menu)
+    else:
+        main_menu.addMenu(menu)
+    return True
