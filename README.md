@@ -1,6 +1,8 @@
 # Blender-FreeCAD Live Link
 Live link to send a model from FreeCAD to Blender in a single-click.
 
+![Banner](/banner_live_link.jpg)
+
 This is a fork working on FreeCAD 27.1 and Blender 5.3. It is based on the original work by [Viktor Salai](https://salaivv.com/2023/06/20/live-link-blender) but has been modified to work with the latest versions of FreeCAD and Blender.
 
 1. Support for FreeCAD 27.1. I am running the newest weekly build of 27.1 so that is what I recommend.
@@ -10,8 +12,6 @@ This is a fork working on FreeCAD 27.1 and Blender 5.3. It is based on the origi
 3. Support for nested Assemblies.
 
 This project is still in active development and still has significant bugs and limitations. Changes made to the addon may break the link between FreeCAD and Blender. Please report any issues you encounter.
-
-![Banner](/banner_live_link.jpg)
 
 ## How it works
 
