@@ -14,6 +14,16 @@ The Blender addon creates a listening socket as soon as Blender starts up. Upon 
 1. Place the folder `BlenderLiveLink` inside the Mod directory of FreeCAD installation folder. Refer to [this page](https://wiki.freecad.org/Installing_more_workbenches) in the FreeCAD wiki for platform-specific instructions.
 2. Place the folder `FreeCADLiveLink` inside the Blender addons directory. Refer to [this page](https://docs.blender.org/manual/en/latest/advanced/blender_directory_layout.html) in the Blender documentation for platform-specific instructions. Then enable the addon from the your Preferences.
 
+### Flatpak quirks
+
+During sync the addon creates temporary files in the system temp directory. By default, flatpak applications are not able to access this temp directory. If you are running Blender as a flatpak ensure it has read access to the temp directory:
+
+```sh
+flatpak override --user --filesystem=/tmp:ro org.blender.Blender
+```
+
+I have not tested with FreeCAD as a flatpak but that will likely require a simmilar override to ensure it has write access to the temp directory.
+
 ## Usage
 
 Once you have installed the scripts, open a model in FreeCAD and also keep Blender running. Click on the `Blender` menu in FreeCAD menu bar and you will see two commands
@@ -28,8 +38,10 @@ Both these command support Bodies as well as Assemblies and Nested Assemblies wi
 
 This is a forke with the following improvements (WIP)
 
-1. Support for FreeCAD v1.0 to v1.2. I am runnign the newest dev build of 1.2 so that is what I recomend.
+1. Support for FreeCAD 27.1. I am runnign the newest weekly build of 27.1 so that is what I recomend.
 2. Seperate Export and Sync options.
     - Export works like the original addon by creating a body of the currently selected FreeCAD body in blender
     - Sync is a new operation that also creates a bodie of the in FreeCAD selected bodies. However it also checks if the body have already been created in blender. If yes then it simply updates the mesh to reflect the changes made in FreeCAD. It does not chage Position, Modifyers and material.  
 3. Support for nested Assenblies
+
+This project is still in active development and still has significant bugs and limitations.
