@@ -78,9 +78,17 @@ def sync_or_export_to_blender(method):
             }
             message = json.dumps(message_data)
            
-            send_message_to_blender(message)
-
-            temp_dir.cleanup()
+            try:
+                send_message_to_blender(message)
+            except ConnectionRefusedError:
+                QtWidgets.QMessageBox.warning(
+                    Gui.getMainWindow(),
+                    "Blender is unavailable",
+                    "Could not connect to Blender at localhost:25000. Make sure Blender "
+                    "is running and the FreeCAD Live Link add-on is enabled, then try again.",
+                )
+            finally:
+                temp_dir.cleanup()
         else:
             raise RuntimeError("No objects to export")
 
@@ -171,12 +179,10 @@ def export_meshes(doc, temp_dir, objectTrees):
 def send_message_to_blender(message):
     """Send a message to Blender via socket and return the response"""
     server_address = ('localhost', 25000)
-    client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    client_socket.connect(server_address)
-    client_socket.sendall(message.encode())
-
-    status_message = client_socket.recv(1024).decode()
-    client_socket.close()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client_socket:
+        client_socket.connect(server_address)
+        client_socket.sendall(message.encode())
+        status_message = client_socket.recv(1024).decode()
     return status_message
 
 def create_menu():
