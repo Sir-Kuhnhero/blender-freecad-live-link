@@ -122,8 +122,8 @@ def _set_material_color(bl_obj, color):
         material = material.copy()
         mesh_materials[0] = material
 
-    # Update the first material's color and ensure it's unique to this object
-    material.diffuse_color = rgba
+    # Update the first material's BSDF color and ensure it's unique to this object
+    # material.diffuse_color = rgba # <-- this sets the viewport color. Might be an optional toggle later.
     if material.use_nodes and material.node_tree:
         shader = material.node_tree.nodes.get("Principled BSDF")
         base_color = shader.inputs.get("Base Color") if shader else None

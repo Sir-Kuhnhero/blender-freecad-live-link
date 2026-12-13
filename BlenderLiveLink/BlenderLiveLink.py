@@ -85,11 +85,60 @@ def get_object_id(obj):
         obj, OBJECT_ID_PROPERTY, "Persistent FreeCAD object identity for Blender sync"
     )
 
+def _get_visible_color(target):
+    view_object = getattr(target, "ViewObject", None)
+
+    if view_object is None:
+        return None
+
+    color = getattr(view_object, "ShapeColor", None)
+    if color is None:
+        diffuse_colors = getattr(view_object, "DiffuseColor", None)
+        if diffuse_colors:
+            first_color = diffuse_colors[0] if isinstance(diffuse_colors[0], (tuple, list)) else diffuse_colors
+            color = first_color
+
+    try:
+        if color is None or len(color) < 3:
+            return None
+        return tuple(float(component) for component in color[:3])
+    except (TypeError, ValueError):
+        return None
+
+def _get_material_color(obj):
+    '''Returns the RGB color of the base model. Links and parts will be traversed to find the base model. Returns None if no color is found.'''
+    obj_type = getattr(obj, "TypeId", None)
+
+    # if object is a link go to the linked object and get its color
+    if obj_type == "App::Link":
+        linked_object = getattr(obj, "LinkedObject", None)
+        
+        if linked_object is not None:
+            color = _get_material_color(linked_object)
+
+            if color is not None:
+                return color
+
+    # if object is a body, get its color
+    if obj_type == "PartDesign::Body":
+        return _get_visible_color(obj)
+
+    # if the object is a part, get the color of the first body, part or link in the part
+    if obj_type == "App::Part":
+        for child in getattr(obj, "Group", []):
+            child_type = getattr(child, "TypeId", None)
+            if child_type == "PartDesign::Body" or child_type == "App::Part" or child_type == "App::Link":
+                return _get_material_color(child)
+
+    return None
 
 def _get_material(obj):
-    '''Placeholder function to get the material of an object.'''
-    color = [0.5, 0.5, 0.5]
-    return tuple(float(component) for component in color[:3])
+    '''Return the object's visible RGB color, or a base grey if unavailable.'''
+
+    color = _get_material_color(obj)
+    if color is not None:
+        return color
+    return (1.0, 0.0, 1.0)
 
 
 def print_object_tree(tree: objectTreeClass, indent=0):
@@ -204,6 +253,7 @@ def create_objectTree(doc, objects_to_export, options, parent_instance_path=None
         if body is None or body.Name == METADATA_OBJECT_NAME or body.TypeId not in (
             'Mesh::Feature',
             'PartDesign::Body',
+            'App::Part',
             'App::Link',
             'Assembly::AssemblyObject',
             'Assembly::AssemblyLink',
@@ -252,6 +302,10 @@ def create_objectTree(doc, objects_to_export, options, parent_instance_path=None
                 )
                 obj.mesh = mesh
         elif body.TypeId == 'Assembly::AssemblyObject':
+            children = create_objectTree(
+                doc, body.Group, options, parent_instance_path=instance_path
+            )
+        elif body.TypeId == 'App::Part':
             children = create_objectTree(
                 doc, body.Group, options, parent_instance_path=instance_path
             )
