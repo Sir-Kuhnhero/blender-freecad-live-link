@@ -4,7 +4,7 @@ import json
 import uuid
 
 import socket
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 import FreeCAD as App
 import FreeCADGui as Gui
 from PySide6.QtGui import QAction
@@ -25,6 +25,7 @@ class objectClass:
     mesh: Mesh = None
     mesh_path: str = None
     material: list = None
+    visible: bool = None
     document_id: str = None
     instance_id: str = None
 
@@ -43,6 +44,7 @@ class objectTreeClass:
                 "mesh": self.object.mesh.Name if self.object.mesh else None,
                 "mesh_path": self.object.mesh_path,
                 "material": list(self.object.material) if self.object.material is not None else None,
+                "visible": self.object.visible,
                 "document_id": self.object.document_id,
                 "instance_id": self.object.instance_id
             },
@@ -84,6 +86,37 @@ def get_object_id(obj):
     return _get_or_create_id(
         obj, OBJECT_ID_PROPERTY, "Persistent FreeCAD object identity for Blender sync"
     )
+
+
+def _get_view_visibility(obj):
+    '''Return the object's own FreeCAD view visibility.'''
+    view_object = getattr(obj, "ViewObject", None)
+    if view_object is None:
+        return True
+    return bool(getattr(view_object, "Visibility", True))
+
+
+def _is_visible_in_freedcad(obj):
+    '''Return effective visibility, including hidden ancestor groups.'''
+    current = obj
+    while current is not None:
+        if not _get_view_visibility(current):
+            return False
+
+        get_parent_group = getattr(current, "getParentGroup", None)
+        if get_parent_group is None:
+            break
+
+        try:
+            parent = get_parent_group()
+        except Exception:
+            break
+
+        if parent is None or parent is current:
+            break
+        current = parent
+
+    return True
 
 def _get_visible_color(target):
     view_object = getattr(target, "ViewObject", None)
@@ -148,21 +181,82 @@ def print_object_tree(tree: objectTreeClass, indent=0):
 
 def confirm_sync_options(method):
     dialog = QtWidgets.QDialog(Gui.getMainWindow())
-    dialog.setWindowTitle(f"Blender {method.capitalize()} options")
+    dialog.setWindowTitle(f"Blender {method.capitalize()}")
+    dialog.setMinimumWidth(380)
 
     layout = QtWidgets.QVBoxLayout(dialog)
-    layout.addWidget(QtWidgets.QLabel(f"Choose what to {method}:"))
+    layout.setContentsMargins(16, 16, 16, 16)
+    layout.setSpacing(12)
+
+    title = QtWidgets.QLabel(f"{method.capitalize()} to Blender")
+    title_font = title.font()
+    title_font.setPointSize(14)
+    title_font.setBold(True)
+    title.setFont(title_font)
+    layout.addWidget(title)
+
+    hint = QtWidgets.QLabel(
+        "Choose what to send. Unchecked data is not transferred and the existing Blender objects keep their values."
+    )
+    hint.setWordWrap(True)
+    layout.addWidget(hint)
+
+    data_group = QtWidgets.QGroupBox("Object data")
+    data_layout = QtWidgets.QGridLayout(data_group)
+    data_layout.setContentsMargins(12, 10, 12, 10)
+    data_layout.setSpacing(8)
 
     checkboxes = {}
-    for label in ("Mesh", "Position", "Rotation", "Material"):
+    option_specs = (
+        ("mesh", "Mesh", True, "Replace the Blender mesh with the FreeCAD geometry."),
+        ("position", "Position", True, "Copy the object's position from FreeCAD."),
+        ("rotation", "Rotation", True, "Copy the object's rotation from FreeCAD."),
+        ("material", "Material", True, "Copy the object's visible color from FreeCAD."),
+        ("visibility", "Visibility", True, "Mirror FreeCAD visibility in Blender. If unchecked, visibility is not changed."),
+    )
+    for index, (key, label, checked, tooltip) in enumerate(option_specs):
         checkbox = QtWidgets.QCheckBox(label)
-        checkbox.setChecked(label in ("Mesh"))
-        layout.addWidget(checkbox)
-        checkboxes[label.lower()] = checkbox
+        checkbox.setChecked(checked)
+        checkbox.setToolTip(tooltip)
+        data_layout.addWidget(checkbox, index // 2, index % 2)
+        checkboxes[key] = checkbox
+    layout.addWidget(data_group)
+
+    advanced_toggle = QtWidgets.QToolButton()
+    advanced_toggle.setText("Advanced options")
+    advanced_toggle.setCheckable(True)
+    advanced_toggle.setChecked(False)
+    advanced_toggle.setAutoRaise(True)
+    advanced_toggle.setArrowType(QtCore.Qt.ArrowType.RightArrow)
+    advanced_toggle.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    layout.addWidget(advanced_toggle)
+
+    advanced_container = QtWidgets.QWidget()
+    advanced_layout = QtWidgets.QVBoxLayout(advanced_container)
+    advanced_layout.setContentsMargins(0, 0, 0, 0)
+    advanced_layout.setSpacing(6)
+
+    # add advanced options here
+    # advanced_layout.addWidget()
+
+    advanced_container.setVisible(False)
+    
+    layout.addWidget(advanced_container)
+
+    def set_advanced_visible(checked):
+        advanced_container.setVisible(checked)
+        advanced_toggle.setArrowType(
+            QtCore.Qt.ArrowType.DownArrow if checked else QtCore.Qt.ArrowType.RightArrow
+        )
+
+    advanced_toggle.toggled.connect(set_advanced_visible)
 
     buttons = QtWidgets.QDialogButtonBox(
-        QtWidgets.QDialogButtonBox.StandardButton.Yes
+        QtWidgets.QDialogButtonBox.StandardButton.Ok
         | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+    )
+    buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText(
+        method.capitalize()
     )
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
@@ -209,6 +303,7 @@ def sync_or_export_to_blender(method):
             message_data = {
                 "method": method,
                 "path": "Soon to be deprecated",
+                "options": options,
                 "objects": [tree.to_dict() for tree in objectTrees]
             }
             message = json.dumps(message_data)
@@ -239,12 +334,13 @@ def sync_or_export_to_blender(method):
             for x in selection:
                 Gui.Selection.addSelection(doc.Name, x.ObjectName)
 
-def create_objectTree(doc, objects_to_export, options, parent_instance_path=None) -> list[objectTreeClass]:
+def create_objectTree(doc, objects_to_export, options, parent_instance_path=None, parent_visible=True) -> list[objectTreeClass]:
     # Create temporary document to store meshes
     tmp_doc = App.newDocument('meshes_to_export', temp=True)
 
     objectTrees = []
     document_id = get_document_id(doc)
+    root_call = parent_instance_path is None
     parent_instance_path = parent_instance_path or []
 
     angular_deflection = 0.07  # Default angular deflection
@@ -275,6 +371,13 @@ def create_objectTree(doc, objects_to_export, options, parent_instance_path=None
             obj.position = body.Placement.Base
         if options["rotation"]:
             obj.rotation = body.Placement.Rotation
+        if options["visibility"]:
+            obj.visible = (
+                _is_visible_in_freedcad(body)
+                if root_call
+                else parent_visible and _get_view_visibility(body)
+            )
+        child_parent_visible = obj.visible if obj.visible is not None else True
 
         if body.TypeId == 'Mesh::Feature':
             if options["mesh"]:
@@ -303,15 +406,21 @@ def create_objectTree(doc, objects_to_export, options, parent_instance_path=None
                 obj.mesh = mesh
         elif body.TypeId == 'Assembly::AssemblyObject':
             children = create_objectTree(
-                doc, body.Group, options, parent_instance_path=instance_path
+                doc, body.Group, options,
+                parent_instance_path=instance_path,
+                parent_visible=child_parent_visible,
             )
         elif body.TypeId == 'App::Part':
             children = create_objectTree(
-                doc, body.Group, options, parent_instance_path=instance_path
+                doc, body.Group, options,
+                parent_instance_path=instance_path,
+                parent_visible=child_parent_visible,
             )
         elif body.TypeId == 'Assembly::AssemblyLink':
             children = create_objectTree(
-                doc, [body.LinkedObject], options, parent_instance_path=instance_path
+                doc, [body.LinkedObject], options,
+                parent_instance_path=instance_path,
+                parent_visible=child_parent_visible,
             )
 
         objectTrees.append(objectTreeClass(object=obj, children=children))

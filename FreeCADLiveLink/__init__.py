@@ -15,6 +15,7 @@ class objectClass:
     rotation: list = None
     mesh: str = None
     material: list = None
+    visible: bool = None
     document_id: str = None
     instance_id: str = None
 
@@ -34,6 +35,7 @@ class importCall:
     method = None
     trees: list[objectTreeClass] = None 
     objects: list[importedObject] ## Soon to be deprictated
+    options = None
     status = None
     error_message = None
 
@@ -79,7 +81,7 @@ def _require_identity(obj):
             )
 
 
-def find_objects_by_identity(document_id, instance_id):
+def find_objects_by_identity(document_id, instance_id, ignore_non_sync=False):
     '''Find all Blender objects with the given FreeCAD document and instance IDs.'''
     matches = []
     for obj in bpy.data.objects:
@@ -87,14 +89,18 @@ def find_objects_by_identity(document_id, instance_id):
             obj.get("freecad_document_id") == document_id
             and obj.get("freecad_instance_id") == instance_id
         ):
+            if ignore_non_sync and obj.get("sync") is not True:
+                continue
+            
             matches.append(obj)
     return matches
 
 
-def set_link_properties(bl_obj, obj):
+def set_link_properties(bl_obj, obj, sync=False):
     bl_obj["freecad_document_id"] = obj.document_id or ""
     bl_obj["freecad_instance_id"] = obj.instance_id or ""
     bl_obj["freecad_label"] = obj.label or ""
+    bl_obj["sync"] = bool(sync)
 
 
 def _set_material_color(bl_obj, color):
@@ -160,7 +166,8 @@ def import_objectTree(tree: objectTreeClass, parent=None):
     if import_call.method == "sync":
         _require_identity(obj_context)
 
-        matches = find_objects_by_identity(obj_context.document_id, obj_context.instance_id)
+        matches = find_objects_by_identity(obj_context.document_id, obj_context.instance_id, ignore_non_sync=True)
+        
         if len(matches) > 1:
             raise SyncIdentityError(
                 f"Ambiguous Blender sync identity for document {obj_context.document_id}, "
@@ -201,15 +208,15 @@ def import_objectTree(tree: objectTreeClass, parent=None):
     if import_call.method == "sync":
         if existing_obj is not None:
             _update_existing_object_mesh(existing_obj, bl_obj)
-            set_link_properties(existing_obj, obj_context)
+            set_link_properties(existing_obj, obj_context, sync=True)
             final_obj = existing_obj
         else:
             bl_obj.name = obj_context.label or "SyncedObject"
-            set_link_properties(bl_obj, obj_context)
+            set_link_properties(bl_obj, obj_context, sync=True)
             final_obj = bl_obj
     elif import_call.method == "export":
         bl_obj.name = obj_context.label or "ExportedObject"
-        set_link_properties(bl_obj, obj_context)
+        set_link_properties(bl_obj, obj_context, sync=False)
         final_obj = bl_obj
 
     # Set / update object Rotation, position and material color
@@ -224,6 +231,9 @@ def import_objectTree(tree: objectTreeClass, parent=None):
 
     _set_material_color(final_obj, obj_context.material)
 
+    final_obj.hide_set(obj_context.visible == False)
+    final_obj.hide_render = obj_context.visible == False
+
     for child in tree.children:
         import_objectTree(child, parent=final_obj)
 
@@ -236,6 +246,7 @@ def obj_data_monitor():
                 import_objectTree(tree)
             import_call.path = None
             import_call.trees = None
+            import_call.options = None
             import_call.error_message = None
             import_call.status = 'SUCCESS'
         except Exception as e:
@@ -255,6 +266,7 @@ def create_objectTree_from_dict(data) -> objectTreeClass:
         rotation=obj_data.get("rotation"),
         mesh=obj_data.get("mesh_path"),
         material=obj_data.get("material"),
+        visible=obj_data.get("visible"),
         document_id=obj_data.get("document_id"),
         instance_id=obj_data.get("instance_id"),
     )
@@ -307,6 +319,7 @@ def receive_data():
             message_data = json.loads(data)
             method = message_data.get("method")
             import_call.path = message_data.get("path")
+            import_call.options = message_data.get("options") or {}
             import_call.error_message = None
             objects_data = message_data.get("objects", [])
 

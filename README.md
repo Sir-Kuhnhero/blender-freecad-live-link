@@ -8,7 +8,7 @@ This is a fork working on FreeCAD 27.1 and Blender 5.3. It is based on the origi
 1. Support for FreeCAD 27.1. I am running the newest weekly build of 27.1 so that is what I recommend.
 2. Separate Export and Sync options.
     - **Export** works like the original addon by creating a body of the currently selected FreeCAD body in Blender.
-    - **Sync** is a new operation that also creates a body of the in FreeCAD selected bodies. However it also checks if the body has already been created in Blender. If yes then it simply updates the mesh, position, rotation and material (depending on what is synced) to reflect the changes made in FreeCAD. The user can decide which data to sync. It does not change position, rotation and material by default. Modifiers and other Blender-specific data is preserved.
+    - **Sync** is a new operation that also creates a body of the in FreeCAD selected bodies. However it also checks if the body has already been created in Blender. If yes then it simply updates the mesh, position, rotation, material and visibility (depending on what the user selected to synced) to reflect the changes made in FreeCAD. Modifiers and other Blender-specific data is preserved.
 3. Support for nested Assemblies.
 
 This project is still in active development and still has significant bugs and limitations. Changes made to the addon may break the link between FreeCAD and Blender. Please report any issues you encounter.
@@ -55,8 +55,12 @@ Once you have installed the scripts, open a model in FreeCAD and also keep Blend
 
 2. `Sync to Blender`: By using this operation the selected model will be exported as an OBJ and imported into your running Blender instance. This function keeps a "link" between the FreeCAD and Blender bodies. If you change the FreeCAD body and use the `Sync to Blender` function again it will update the corresponding model in Blender without overriding modifiers and the like.
 
-Both commands first ask whether to include the mesh, position, rotation, and material color. If any of these are unchecked, the corresponding data will not be sent to Blender. For mesh this means the Blender model will be an empty object, while for position, rotation, and material color the Blender model will keep its current values. If the model does not exist in Blender, position and rotation will be set to (0, 0, 0) and no material is assigned.
+Both commands first let the user choose which data to sync. The main section lets you choose mesh, position, rotation, material color and object visibility. If any of these are unchecked, the corresponding data will not be sent to Blender. For mesh this means the Blender model will be an empty object, while for position, rotation, and material color the Blender model will keep its current values. If the model does not exist in Blender, position and rotation will be set to (0, 0, 0) and no material is assigned.
 
 If you want to be able to sync the relative positions of objects in an assembly while still being able to move the assembly in Blender, it is recommended to put the Blender model in an empty parent object. This way the relative positions of the objects in the assembly are preserved and can be synced while still being able to move the assembly as a whole.
 
 Export and Sync both support Bodies as well as Assemblies and Nested Assemblies with linked objects. Note that after the first sync from a new FreeCAD document you will need to save to ensure the document_id and object_id metadata used to sync is saved. Otherwise trying to sync after closing and reopening FreeCAD will break the link.
+
+## Known Issues
+
+Currenly the visibility sync options sometimes does not work as inteded with complex nested assemblies. In one example, if an assembly contains a subassembly as a link and the orginal subassembly is hidden the synced model remains hidden even if the link is visible. As a workaround you can temporarily unhide the original subassembly in FreeCAD before syncing to Blender. Remember it is an option to only sync visibility.
